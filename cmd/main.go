@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AbhishekBadgujar/api_practices_golang/internals/handler"
+	"github.com/AbhishekBadgujar/api_practices_golang/internals/idempotency"
 	"github.com/AbhishekBadgujar/api_practices_golang/internals/repository"
 	"github.com/AbhishekBadgujar/api_practices_golang/internals/services"
 	_ "github.com/go-sql-driver/mysql"
@@ -35,7 +36,8 @@ func main() {
 
 	repo := repository.NewDatabaseStruct(db)
 	serv := services.NewServiceConstructor(repo)
-	h := handler.NewHandlerConstructor(serv)
+	store := idempotency.NewStore()
+	h := handler.NewHandlerConstructor(serv, store)
 
 	e := echo.New()
 

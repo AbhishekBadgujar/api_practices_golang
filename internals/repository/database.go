@@ -19,6 +19,7 @@ func NewDatabaseStruct(DBarg *sql.DB) *DatabaseStruct {
 type RepositoryInterface interface {
 	GetAllUsersDB() ([]models.UserData, error)
 	GetUserByIdDB(id string) (*models.UserData, error)
+	GetUserByEmailDB(email string) (*models.UserData, error)
 	UpdateUserByIdDB(id string, reqBody *models.UserData) (*models.UserData, error)
 	DeleteUserByIdDB(id string) error
 	CreateUserDB(reqBody *models.UserData) (*models.UserData, error)
@@ -47,6 +48,17 @@ func (dbs *DatabaseStruct) GetUserByIdDB(id string) (*models.UserData, error) {
 	err := dbs.DB.QueryRow(
 		`SELECT id, name, email, age FROM user_data WHERE id = ?`, id,
 	).Scan(&user.Uid, &user.Name, &user.Email, &user.Age)
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func (dbs *DatabaseStruct) GetUserByEmailDB(email string) (*models.UserData, error) {
+	var user models.UserData
+	err := dbs.DB.QueryRow(
+		`SELECT id, name, email, age, password_hash FROM user_data WHERE email = ?`, email,
+	).Scan(&user.Uid, &user.Name, &user.Email, &user.Age, &user.PasswordHash)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +100,10 @@ func (dbs *DatabaseStruct) DeleteUserByIdDB(id string) error {
 }
 
 func (dbs *DatabaseStruct) CreateUserDB(reqBody *models.UserData) (*models.UserData, error) {
-	reqBody.Uid = uuid.New().String()[:4]
+	reqBody.Uid = uuid.New().String()[:8]
 	_, err := dbs.DB.Exec(
-		`INSERT INTO user_data(id, name, email, age, created_at) VALUES(?,?,?,?,?)`,
-		reqBody.Uid, reqBody.Name, reqBody.Email, reqBody.Age, time.Now(),
+		`INSERT INTO user_data(id, name, email, age, created_at, password_hash) VALUES(?,?,?,?,?,?)`,
+		reqBody.Uid, reqBody.Name, reqBody.Email, reqBody.Age, time.Now(), reqBody.PasswordHash,
 	)
 	if err != nil {
 		return nil, err

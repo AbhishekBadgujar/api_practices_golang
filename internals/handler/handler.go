@@ -1,22 +1,25 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"unicode"
 
+	"github.com/AbhishekBadgujar/api_practices_golang/internals/idempotency"
 	"github.com/AbhishekBadgujar/api_practices_golang/internals/models"
 	"github.com/AbhishekBadgujar/api_practices_golang/internals/services"
 	"github.com/labstack/echo"
 )
 
 type HandlerStruct struct {
-	serv services.ServiceInterface
+	serv       services.ServiceInterface
+	idempStore *idempotency.Store
 }
 
-func NewHandlerConstructor(servarg services.ServiceInterface) *HandlerStruct {
-	return &HandlerStruct{serv: servarg}
+func NewHandlerConstructor(servarg services.ServiceInterface, store *idempotency.Store) *HandlerStruct {
+	return &HandlerStruct{serv: servarg, idempStore: store}
 }
 
 func validateUserData(u models.UserData) (string, bool) {
@@ -52,6 +55,56 @@ func validateUserData(u models.UserData) (string, bool) {
 	}
 
 	return "", true
+}
+
+func (h *HandlerStruct) RegisterHandler(c echo.Context) error {
+	// idempotency check — replay with same key returns cached response
+	key := strings.TrimSpace(c.Request().Header.Get("Idempotency-Key"))
+	if key != "" {
+		if cached, ok := h.idempStore.Get(key); ok {
+			return c.JSONBlob(cached.StatusCode, cached.Body)
+		}
+	}
+
+	var req models.RegisterRequest
+	if err := c.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	if strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.Password) == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "email and password are required")
+	}
+	if len(req.Password) < 8 {
+		return echo.NewHTTPError(http.StatusBadRequest, "password must be at least 8 characters")
+	}
+
+	user, err := h.serv.RegisterService(req)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+
+	// store only on success so validation errors remain retryable
+	if key != "" {
+		if body, err := json.Marshal(user); err == nil {
+			h.idempStore.Set(key, idempotency.CachedResponse{StatusCode: http.StatusCreated, Body: body})
+		}
+	}
+
+	return c.JSON(http.StatusCreated, user)
+}
+
+func (h *HandlerStruct) LoginHandler(c echo.Context) error {
+	var req models.LoginRequest
+	if err := c.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	if strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.Password) == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "email and password are required")
+	}
+	token, err := h.serv.LoginService(req)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusUnauthorized, err.Error())
+	}
+	return c.JSON(http.StatusOK, models.LoginResponse{Token: token})
 }
 
 func (h *HandlerStruct) GetAllUsersHandler(c echo.Context) error {
@@ -106,19 +159,19 @@ func (h *HandlerStruct) UpdateUserByIdHandler(c echo.Context) error {
 	return c.JSON(http.StatusOK, userUpdated)
 }
 
-func (h *HandlerStruct) CreateUserHandler(c echo.Context) error {
-	var reqBody models.UserData
-	if err := c.Bind(&reqBody); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
-	}
-	if msg, ok := validateUserData(reqBody); !ok {
-		return echo.NewHTTPError(http.StatusBadRequest, msg)
-	}
-	reqBody.Name = strings.TrimSpace(reqBody.Name)
-	reqBody.Uid = strings.TrimSpace(reqBody.Uid)
-	userCreated, err := h.serv.CreateUserService(reqBody)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err)
-	}
-	return c.JSON(http.StatusCreated, userCreated)
-}
+// func (h *HandlerStruct) CreateUserHandler(c echo.Context) error {
+// 	var reqBody models.UserData
+// 	if err := c.Bind(&reqBody); err != nil {
+// 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+// 	}
+// 	if msg, ok := validateUserData(reqBody); !ok {
+// 		return echo.NewHTTPError(http.StatusBadRequest, msg)
+// 	}
+// 	reqBody.Name = strings.TrimSpace(reqBody.Name)
+// 	reqBody.Uid = strings.TrimSpace(reqBody.Uid)
+// 	userCreated, err := h.serv.CreateUserService(reqBody)
+// 	if err != nil {
+// 		return echo.NewHTTPError(http.StatusInternalServerError, err)
+// 	}
+// 	return c.JSON(http.StatusCreated, userCreated)
+// }
